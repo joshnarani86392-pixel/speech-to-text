@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Speech to Text Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 16px; }
+    h1 { margin-bottom: 4px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin: 16px 0; }
+    textarea, input { width: 100%; padding: 8px; box-sizing: border-box; margin: 6px 0; font-size: 14px; }
+    button { padding: 6px 12px; cursor: pointer; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; vertical-align: top; }
+    .empty { color: #888; padding: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>Speech to Text</h1>
+  <p>Transcription history</p>
+
+  <div class="card">
+    <h3>Add a transcription manually</h3>
+    <textarea id="newText" rows="3" placeholder="Type text here, e.g. Hello, namaste dost"></textarea>
+    <input id="newLang" value="auto" placeholder="Language (e.g. hi-en)" />
+    <button onclick="addItem()">Save</button>
+  </div>
+
+  <div class="card">
+    <h3>History</h3>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Text</th><th>Language</th><th>Created</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" style="display:none">No transcriptions yet.</div>
+  </div>
+
+  <script>
+    const API = "/api/transcriptions";
+
+    async function loadItems() {
+      const res = await fetch(API);
+      const items = await res.json();
+      const rows = document.getElementById("rows");
+      rows.innerHTML = "";
+      document.getElementById("empty").style.display = items.length ? "none" : "block";
+
+      for (const item of items) {
+        const tr = document.createElement("tr");
+
+        for (const value of [item.id, item.text, item.language, new Date(item.created_at).toLocaleString()]) {
+          const td = document.createElement("td");
+          td.textContent = value;  // textContent is safe against HTML injection
+          tr.appendChild(td);
+        }
+
+        const actions = document.createElement("td");
+        const editBtn = document.createElement("button");
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => editItem(item);
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Delete";
+        delBtn.onclick = () => deleteItem(item.id);
+        actions.append(editBtn, delBtn);
+        tr.appendChild(actions);
+
+        rows.appendChild(tr);
+      }
+    }
+
+    async function addItem() {
+      const text = document.getElementById("newText").value.trim();
+      const language = document.getElementById("newLang").value.trim() || "auto";
+      if (!text) { alert("Please enter some text"); return; }
+      await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, language }),
+      });
+      document.getElementById("newText").value = "";
+      loadItems();
+    }
+
+    async function editItem(item) {
+      const text = prompt("Edit text:", item.text);
+      if (text === null || !text.trim()) return;
+      await fetch(`${API}/${item.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text.trim() }),
+      });
+      loadItems();
+    }
+
+    async function deleteItem(id) {
+      if (!confirm("Delete this transcription?")) return;
+      await fetch(`${API}/${id}`, { method: "DELETE" });
+      loadItems();
+    }
+
+    loadItems();
+  </script>
+</body>
+</html>
