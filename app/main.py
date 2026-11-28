@@ -1,6 +1,9 @@
+import os
 from typing import List
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from . import models, schemas
@@ -12,9 +15,13 @@ Base.metadata.create_all(bind=engine)
 app = FastAPI(title="Speech to Text")
 
 
-@app.get("/")
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
 def home():
-    return {"message": "Speech to Text service is running"}
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/health")
