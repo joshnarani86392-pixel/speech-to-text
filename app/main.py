@@ -11,16 +11,10 @@ from . import models, schemas
 from .database import Base, engine, get_db
 from .transcriber import transcribe_bytes
 
-from fastapi import WebSocket, WebSocketDisconnect
-from starlette.concurrency import run_in_threadpool
-
-from .transcriber import transcribe_bytes
-
 # Creates the table if it doesn't exist yet
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Speech to Text")
-
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -88,22 +82,7 @@ def delete_transcription(item_id: int, db: Session = Depends(get_db)):
     db.commit()
 
 
-@app.websocket("/ws/transcribe")
-async def ws_transcribe(websocket: WebSocket, language: str = "auto"):
-    await websocket.accept()
-    lang = None if language == "auto" else language
-    try:
-        while True:
-            audio = await websocket.receive_bytes()
-            try:
-                text, detected = await run_in_threadpool(transcribe_bytes, audio, lang)
-                await websocket.send_json({"text": text, "language": detected})
-            except Exception as e:
-                await websocket.send_json({"error": str(e)})
-    except WebSocketDisconnect:
-        pass
-
-
+# REAL-TIME TRANSCRIPTION
 @app.websocket("/ws/transcribe")
 async def ws_transcribe(websocket: WebSocket, language: str = "auto"):
     await websocket.accept()
