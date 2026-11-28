@@ -1,4 +1,13 @@
-from fastapi import FastAPI
+from typing import List
+
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy.orm import Session
+
+from . import models, schemas
+from .database import Base, engine, get_db
+
+# Creates the table if it doesn't exist yet
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Speech to Text")
 
@@ -11,3 +20,55 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# CREATE
+@app.post("/api/transcriptions", response_model=schemas.TranscriptionOut, status_code=201)
+def create_transcription(data: schemas.TranscriptionCreate, db: Session = Depends(get_db)):
+    item = models.Transcription(text=data.text, language=data.language)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+# READ (list)
+@app.get("/api/transcriptions", response_model=List[schemas.TranscriptionOut])
+def list_transcriptions(db: Session = Depends(get_db)):
+    return db.query(models.Transcription).order_by(models.Transcription.id.desc()).all()
+
+
+# READ (one)
+@app.get("/api/transcriptions/{item_id}", response_model=schemas.TranscriptionOut)
+def get_transcription(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(models.Transcription, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Transcription not found")
+    return item
+
+
+# UPDATE
+@app.put("/api/transcriptions/{item_id}", response_model=schemas.TranscriptionOut)
+def update_transcription(
+    item_id: int, data: schemas.TranscriptionUpdate, db: Session = Depends(get_db)
+):
+    item = db.get(models.Transcription, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Transcription not found")
+    if data.text is not None:
+        item.text = data.text
+    if data.language is not None:
+        item.language = data.language
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+# DELETE
+@app.delete("/api/transcriptions/{item_id}", status_code=204)
+def delete_transcription(item_id: int, db: Session = Depends(get_db)):
+    item = db.get(models.Transcription, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Transcription not found")
+    db.delete(item)
+    db.commit()
