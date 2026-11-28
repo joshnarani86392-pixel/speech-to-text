@@ -1,0 +1,6 @@
+  feature/dashboard-ui[m
+  feature/database-crud[m
+* [32mfeature/deployment[m
+  feature/project-setup[m
+  feature/realtime-transcription[m
+  main[m
