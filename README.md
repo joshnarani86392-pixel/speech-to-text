@@ -1,9 +1,3 @@
----
-title: Speech to Text
-sdk: docker
-app_port: 7860
----
-
 # Speech to Text
 
 Real-time multilingual (Hindi + English) speech-to-text web app.
@@ -27,7 +21,14 @@ Open http://127.0.0.1:8000
 ## Configuration
 
 - `DATABASE_URL`: PostgreSQL connection string (defaults to local SQLite)
-- `WHISPER_MODEL`: `tiny`, `base` or `small` (default `base` in Docker)
+- `WHISPER_MODEL`: `tiny`, `base` or `small` (default `small` locally, `tiny` in the Docker deployment)
+
+## Deployment
+
+Deployed on Render using the Dockerfile, with a Neon PostgreSQL database.
+
+- The free instance sleeps when idle, so the first visit after a while can take about a minute to load.
+- The deployment uses the `tiny` Whisper model because of free-tier memory limits, so Hindi accuracy is lower than with `small`.
 
 ## Known limitations
 
