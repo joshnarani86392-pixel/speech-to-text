@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Speech to Text Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 30px auto; padding: 0 16px; }
+    h1 { margin-bottom: 4px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; margin: 16px 0; }
+    textarea, input { width: 100%; padding: 8px; box-sizing: border-box; margin: 6px 0; font-size: 14px; }
+    button { padding: 6px 12px; cursor: pointer; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; vertical-align: top; }
+    .empty { color: #888; padding: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>Speech to Text</h1>
+  <p>Transcription history</p>
+  
+  <div class="card">
+    <h3>Live transcription</h3>
+    <select id="liveLang">
+      <option value="auto">Auto-detect</option>
+      <option value="hi">Hindi (works well for Hindi + English mix)</option>
+      <option value="en">English</option>
+    </select>
+    <div style="margin:8px 0">
+      <button id="startBtn" onclick="startRec()">Start recording</button>
+      <button id="stopBtn" onclick="stopRec()" disabled>Stop and save</button>
+      <span id="liveStatus" style="color:#888"></span>
+    </div>
+    <div id="liveText" style="min-height:60px;border:1px dashed #ccc;padding:8px;border-radius:6px"></div>
+  </div>
+
+  <div class="card">
+    <h3>Add a transcription manually</h3>
+    <textarea id="newText" rows="3" placeholder="Type text here, e.g. Hello, namaste dost"></textarea>
+    <input id="newLang" value="auto" placeholder="Language (e.g. hi-en)" />
+    <button onclick="addItem()">Save</button>
+  </div>
+
+  <div class="card">
+    <h3>History</h3>
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Text</th><th>Language</th><th>Created</th><th>Actions</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="empty" class="empty" style="display:none">No transcriptions yet.</div>
+  </div>
+
+  <script>
+    const API = "/api/transcriptions";
+
+    async function loadItems() {
+      const res = await fetch(API);
+      const items = await res.json();
+      const rows = document.getElementById("rows");
+      rows.innerHTML = "";
+      document.getElementById("empty").style.display = items.length ? "none" : "block";
+
+      for (const item of items) {
+        const tr = document.createElement("tr");
+
+        for (const value of [item.id, item.text, item.language, new Date(item.created_at).toLocaleString()]) {
+          const td = document.createElement("td");
+          td.textContent = value;  // textContent is safe against HTML injection
+          tr.appendChild(td);
+        }
+
+        const actions = document.createElement("td");
+        const editBtn = document.createElement("button");
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => editItem(item);
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Delete";
+        delBtn.onclick = () => deleteItem(item.id);
+        actions.append(editBtn, delBtn);
+        tr.appendChild(actions);
+
+        rows.appendChild(tr);
+      }
+    }
+
+    async function addItem() {
+      const text = document.getElementById("newText").value.trim();
+      const language = document.getElementById("newLang").value.trim() || "auto";
+      if (!text) { alert("Please enter some text"); return; }
+      await fetch(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, language }),
+      });
+      document.getElementById("newText").value = "";
+      loadItems();
+    }
+
+    async function editItem(item) {
+      const text = prompt("Edit text:", item.text);
+      if (text === null || !text.trim()) return;
+      await fetch(`${API}/${item.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text.trim() }),
+      });
+      loadItems();
+    }
+
+    async function deleteItem(id) {
+      if (!confirm("Delete this transcription?")) return;
+      await fetch(`${API}/${id}`, { method: "DELETE" });
+      loadItems();
+    }
+
+    
+    let ws, stream, recorder, segTimer;
+    let recording = false, pending = 0, liveText = "";
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    function setStatus(msg) { document.getElementById("liveStatus").textContent = msg; }
+
+    async function startRec() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        alert("Microphone access was blocked. Allow it in the browser and try again.");
+        return;
+      }
+      liveText = "";
+      pending = 0;
+      document.getElementById("liveText").textContent = "";
+      const lang = document.getElementById("liveLang").value;
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws/transcribe?language=${lang}`);
+
+      ws.onmessage = (e) => {
+        pending = Math.max(0, pending - 1);
+        const d = JSON.parse(e.data);
+        if (d.error) { setStatus("Error: " + d.error); return; }
+        if (d.text) {
+          liveText += (liveText ? " " : "") + d.text;
+          document.getElementById("liveText").textContent = liveText;
+        }
+        if (recording) setStatus("Listening...");
+      };
+
+      await new Promise((resolve) => { ws.onopen = resolve; });
+      recording = true;
+      document.getElementById("startBtn").disabled = true;
+      document.getElementById("stopBtn").disabled = false;
+      setStatus("Listening... (the first result is slow while the model loads)");
+      recordSegment();
+    }
+
+    // Each 5-second segment is recorded as its own complete audio file
+    function recordSegment() {
+      if (!recording) return;
+      recorder = new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = (e) => chunks.push(e.data);
+      recorder.onstop = () => {
+        if (chunks.length && ws.readyState === WebSocket.OPEN) {
+          pending++;
+          new Blob(chunks).arrayBuffer().then((buf) => ws.send(buf));
+        }
+      };
+      recorder.start();
+      segTimer = setTimeout(() => { recorder.stop(); recordSegment(); }, 5000);
+    }
+
+    async function stopRec() {
+      recording = false;
+      clearTimeout(segTimer);
+      document.getElementById("stopBtn").disabled = true;
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+      stream.getTracks().forEach((t) => t.stop());
+      setStatus("Finishing...");
+
+      await sleep(600);
+      for (let i = 0; i < 100 && pending > 0; i++) await sleep(300);
+      ws.close();
+
+      if (liveText.trim()) {
+        const language = document.getElementById("liveLang").value;
+        await fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: liveText.trim(), language }),
+        });
+        setStatus("Saved!");
+        loadItems();
+      } else {
+        setStatus("Nothing was transcribed.");
+      }
+      document.getElementById("startBtn").disabled = false;
+    }
+    loadItems();
+  </script>
+</body>
+</html>

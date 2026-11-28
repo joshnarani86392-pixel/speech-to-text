@@ -1,10 +1,20 @@
+import os
 from typing import List
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from . import models, schemas
 from .database import Base, engine, get_db
+from .transcriber import transcribe_bytes
+
+from fastapi import WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
+
+from .transcriber import transcribe_bytes
 
 # Creates the table if it doesn't exist yet
 Base.metadata.create_all(bind=engine)
@@ -12,9 +22,13 @@ Base.metadata.create_all(bind=engine)
 app = FastAPI(title="Speech to Text")
 
 
-@app.get("/")
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
 def home():
-    return {"message": "Speech to Text service is running"}
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/health")
@@ -72,3 +86,35 @@ def delete_transcription(item_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Transcription not found")
     db.delete(item)
     db.commit()
+
+
+@app.websocket("/ws/transcribe")
+async def ws_transcribe(websocket: WebSocket, language: str = "auto"):
+    await websocket.accept()
+    lang = None if language == "auto" else language
+    try:
+        while True:
+            audio = await websocket.receive_bytes()
+            try:
+                text, detected = await run_in_threadpool(transcribe_bytes, audio, lang)
+                await websocket.send_json({"text": text, "language": detected})
+            except Exception as e:
+                await websocket.send_json({"error": str(e)})
+    except WebSocketDisconnect:
+        pass
+
+
+@app.websocket("/ws/transcribe")
+async def ws_transcribe(websocket: WebSocket, language: str = "auto"):
+    await websocket.accept()
+    lang = None if language == "auto" else language
+    try:
+        while True:
+            audio = await websocket.receive_bytes()
+            try:
+                text, detected = await run_in_threadpool(transcribe_bytes, audio, lang)
+                await websocket.send_json({"text": text, "language": detected})
+            except Exception as e:
+                await websocket.send_json({"error": str(e)})
+    except WebSocketDisconnect:
+        pass
